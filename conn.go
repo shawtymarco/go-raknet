@@ -26,6 +26,9 @@ const (
 	minMTUSize    = 400
 	maxMTUSize    = 1492
 	maxWindowSize = 2048
+	// Retransmissions can inflate the RTT estimate after a peer disappears.
+	// They must not retain a silent connection indefinitely.
+	maxConnIdleTime = 30 * time.Second
 )
 
 // Conn represents a connection to a specific client. It is not a real
@@ -174,7 +177,7 @@ func (conn *Conn) startTicking() {
 				_ = conn.send(&message.ConnectedPing{PingTime: timestamp()})
 
 				conn.mu.Lock()
-				if t.Sub(*conn.lastActivity.Load()) > time.Second*5+conn.retransmission.rtt(t)*2 {
+				if conn.idleExpired(t) {
 					// No activity for too long: Start timeout.
 					_ = conn.Close()
 				}
@@ -184,6 +187,13 @@ func (conn *Conn) startTicking() {
 			return
 		}
 	}
+}
+
+// idleExpired reports whether the peer has stopped sending connected traffic.
+// The caller must hold conn.mu while consulting the retransmission estimate.
+func (conn *Conn) idleExpired(now time.Time) bool {
+	idle := now.Sub(*conn.lastActivity.Load())
+	return idle > maxConnIdleTime || idle > time.Second*5+conn.retransmission.rtt(now)*2
 }
 
 // flushACKs flushes all pending datagram acknowledgements.
@@ -406,6 +416,13 @@ var packetPool = sync.Pool{New: func() any { return &packet{reliability: reliabi
 // receive receives a packet from the connection, handling it as appropriate.
 // If not successful, an error is returned.
 func (conn *Conn) receive(b []byte) error {
+	// Offline pings and connection requests may arrive from a client that lost
+	// its connection and is reusing the same UDP endpoint. They do not belong
+	// to this session: Counting them as activity would keep the old connection
+	// alive indefinitely while the listener ignores every reconnect attempt.
+	if len(b) == 0 || b[0]&bitFlagDatagram == 0 {
+		return nil
+	}
 	t := time.Now()
 	conn.lastActivity.Store(&t)
 

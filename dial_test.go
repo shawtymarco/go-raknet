@@ -8,12 +8,33 @@ import (
 	"github.com/sandertv/go-raknet"
 )
 
+// Keep transport tests independent of public servers and fixed local ports.
+func localTestListener(t *testing.T) *raknet.Listener {
+	t.Helper()
+	l, err := raknet.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.PongData([]byte("MCPE;local transport test"))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+			<-conn.(*raknet.Conn).Context().Done()
+		}
+	}()
+	t.Cleanup(func() { _ = l.Close(); <-done })
+	return l
+}
+
 func TestPing(t *testing.T) {
-	//noinspection SpellCheckingInspection
-	const (
-		addr   = "mco.mineplex.com:19132"
-		prefix = "MCPE"
-	)
+	addr := localTestListener(t).Addr().String()
+	const prefix = "MCPE"
 
 	data, err := raknet.Ping(addr)
 	if err != nil {
@@ -26,13 +47,10 @@ func TestPing(t *testing.T) {
 }
 
 func TestPingWithCustomDialer(t *testing.T) {
-	//noinspection SpellCheckingInspection
-	const (
-		addr   = "mco.mineplex.com:19132"
-		prefix = "MCPE"
-	)
+	addr := localTestListener(t).Addr().String()
+	const prefix = "MCPE"
 
-	localDialAddr, err := net.ResolveUDPAddr("udp", "0.0.0.0:55556")
+	localDialAddr, err := net.ResolveUDPAddr("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("error resolving local dial address: %v", err)
 	}
@@ -54,10 +72,7 @@ func TestPingWithCustomDialer(t *testing.T) {
 }
 
 func TestDial(t *testing.T) {
-	//noinspection SpellCheckingInspection
-	const (
-		addr = "mco.mineplex.com:19132"
-	)
+	addr := localTestListener(t).Addr().String()
 
 	conn, err := raknet.Dial(addr)
 	if err != nil {
@@ -69,12 +84,9 @@ func TestDial(t *testing.T) {
 }
 
 func TestDialWithCustomDialer(t *testing.T) {
-	//noinspection SpellCheckingInspection
-	const (
-		addr = "mco.mineplex.com:19132"
-	)
+	addr := localTestListener(t).Addr().String()
 
-	localDialAddr, err := net.ResolveUDPAddr("udp", "0.0.0.0:55555")
+	localDialAddr, err := net.ResolveUDPAddr("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("error resolving local dial address: %v", err)
 	}

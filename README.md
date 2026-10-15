@@ -59,6 +59,18 @@ func main() {
 }
 ```
 
+### Connection lifetime
+
+Connected datagrams, including acknowledgements, refresh a connection's activity.
+Offline server-list pings and connection requests do not keep an existing session
+alive. A client reusing its UDP endpoint can reconnect after the old session expires.
+Offline requests do not evict a live connection or bypass the handshake cookie.
+
+The adaptive idle timeout is five seconds plus twice the estimated RTT, capped at
+30 seconds without connected traffic. Graceful closure can take up to five more
+seconds, in addition to timer scheduling. This bounds cleanup even when packet loss
+inflates retransmission delays. See the [reconnect regressions](reconnect_test.go).
+
 ### Documentation
 [![PkgGoDev](https://pkg.go.dev/badge/github.com/sandertv/go-raknet)](https://pkg.go.dev/github.com/sandertv/go-raknet)
 

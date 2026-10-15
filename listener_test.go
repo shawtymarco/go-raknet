@@ -8,15 +8,27 @@ import (
 )
 
 func TestListen(t *testing.T) {
-	l, err := raknet.Listen(":19132")
+	l, err := raknet.Listen("127.0.0.1:0")
 	if err != nil {
-		panic(err)
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = l.Close() })
+	dialDone := make(chan error, 1)
 	go func() {
-		_, _ = raknet.Dial("127.0.0.1:19132")
+		conn, err := raknet.Dial(l.Addr().String())
+		if err == nil {
+			err = conn.Close()
+			<-conn.Context().Done()
+		}
+		dialDone <- err
 	}()
-	c := make(chan error)
+	c := make(chan error, 1)
 	go accept(l, c)
+	t.Cleanup(func() {
+		if err := <-dialDone; err != nil {
+			t.Error(err)
+		}
+	})
 
 	select {
 	case err := <-c:
@@ -29,8 +41,12 @@ func TestListen(t *testing.T) {
 }
 
 func accept(l *raknet.Listener, c chan error) {
-	if _, err := l.Accept(); err != nil {
+	conn, err := l.Accept()
+	if err != nil {
 		c <- fmt.Errorf("error accepting connection: %v", err)
+		return
 	}
 	c <- nil
+	_ = conn.Close()
+	<-conn.(*raknet.Conn).Context().Done()
 }
