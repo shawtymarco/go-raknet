@@ -143,7 +143,9 @@ func (h listenerConnectionHandler) handleOpenConnectionRequest2(b []byte, addr n
 		return fmt.Errorf("send OPEN_CONNECTION_REPLY_2: %w", err)
 	}
 
+	h.l.handshakes.Add(1)
 	go func() {
+		defer h.l.handshakes.Done()
 		conn := newConn(h.l.conn, addr, mtuSize, h)
 		h.l.connections.Store(resolve(addr), conn)
 
@@ -153,9 +155,15 @@ func (h listenerConnectionHandler) handleOpenConnectionRequest2(b []byte, addr n
 		case <-conn.connected:
 			// Add the connection to the incoming channel so that a caller of
 			// Accept() can receive it.
-			h.l.incoming <- conn
+			select {
+			case h.l.incoming <- conn:
+			case <-h.l.closed:
+				_ = conn.Close()
+			case <-conn.ctx.Done():
+			}
 		case <-h.l.closed:
 			_ = conn.Close()
+		case <-conn.ctx.Done():
 		case <-t.C:
 			// It took too long to complete this connection. We close it and go
 			// back to accepting.
@@ -195,6 +203,7 @@ func (h listenerConnectionHandler) handleConnectionRequest(conn *Conn, b []byte)
 	if err := pk.UnmarshalBinary(b); err != nil {
 		return fmt.Errorf("read CONNECTION_REQUEST: %w", err)
 	}
+	conn.systemStart = time.Now().Add(-time.Millisecond * time.Duration(pk.RequestTime))
 	return conn.send(&message.ConnectionRequestAccepted{ClientAddress: resolve(conn.raddr), PingTime: pk.RequestTime, PongTime: timestamp()})
 }
 

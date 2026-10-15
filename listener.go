@@ -61,6 +61,9 @@ type Listener struct {
 	// incoming is a channel of incoming connections. Connections that end up in
 	// here will also end up in the connections map.
 	incoming chan *Conn
+	// handshakes tracks senders to incoming. Only the listen goroutine adds
+	// work, and it joins that work before closing the channel.
+	handshakes sync.WaitGroup
 
 	// connections is a map of currently active connections, indexed by their
 	// address.
@@ -216,6 +219,8 @@ func (listener *Listener) listen() {
 		n, addr, err := listener.conn.ReadFrom(b)
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
+				_ = listener.Close()
+				listener.handshakes.Wait()
 				close(listener.incoming)
 				return
 			}
@@ -316,7 +321,7 @@ func (s *security) blockFor(addr net.Addr, duration time.Duration) {
 	defer s.mu.Unlock()
 
 	ip := [16]byte(addr.(*net.UDPAddr).IP.To16())
-	
+
 	if _, ok := s.blocks[ip]; !ok {
 		s.blockCount.Add(1)
 	}
@@ -345,7 +350,7 @@ func (s *security) blocked(addr net.Addr) bool {
 		s.blockCount.Store(uint32(len(s.blocks)))
 		return false
 	}
-	
+
 	return true
 }
 
