@@ -41,8 +41,8 @@ func (c *ElasticChan[T]) Recv(ctx context.Context) (val T, ok bool) {
 	}
 }
 
-// Send sends a value to the channel. Send never blocks, because if the maximum
-// capacity of the underlying channel is reached, a larger one is created.
+// Send sends a value to the channel. If the underlying channel is full, a larger
+// one is created. Send blocks once the maximum capacity is reached.
 func (c *ElasticChan[T]) Send(val T) {
 	if ccap := int64(cap(c.ch)); c.len.Add(1) >= ccap && ccap < c.lim {
 		// This check happens outside a lock, meaning in the meantime, a call to
@@ -53,6 +53,18 @@ func (c *ElasticChan[T]) Send(val T) {
 		return
 	}
 	c.ch <- val
+}
+
+// TrySend sends a value to the channel unless its maximum capacity is reached,
+// in which case it returns false. Unlike Send, it never blocks.
+func (c *ElasticChan[T]) TrySend(val T) bool {
+	// Only this sender adds values and Recv lowers len after taking one, so a
+	// length below the limit guarantees that Send finds or makes space.
+	if c.len.Load() >= c.lim {
+		return false
+	}
+	c.Send(val)
+	return true
 }
 
 // growSend grows the channel to double the capacity, copying all values

@@ -527,6 +527,9 @@ func (conn *Conn) receivePacket(packet *packet) error {
 
 var errZeroPacket = errors.New("handle packet: zero packet length")
 
+// errReceiveQueueFull is returned if a peer sends packets faster than they are read.
+var errReceiveQueueFull = errors.New("receive queue is full")
+
 // handlePacket handles a packet serialised in byte slice b. If not successful,
 // an error is returned. If the packet was not handled by RakNet, it is sent to
 // the packet channel.
@@ -542,8 +545,18 @@ func (conn *Conn) handlePacket(b []byte) error {
 	if err != nil {
 		return fmt.Errorf("handle packet: %w", err)
 	}
-	if !handled {
+	if handled {
+		return nil
+	}
+	if !conn.handler.limitsEnabled() {
+		// A dialer has its own read loop, so waiting for a reader is harmless.
 		conn.packets.Send(b)
+		return nil
+	}
+	if !conn.packets.TrySend(b) {
+		// Every connection of a Listener shares this read loop: close the one
+		// that is not being read instead of waiting for it.
+		return errReceiveQueueFull
 	}
 	return nil
 }
